@@ -118,6 +118,14 @@ void test_allocate_export_import(GbmDevice& dev) {
     DmaBufAttributes broken = attrs.dup();
     broken.planes[0].stride = 0;
     CHECK(!dev.import_buffer(broken).ok());
+
+    // Implicit modifier (DRM_FORMAT_MOD_INVALID) import still succeeds.
+    if (attrs.modifier == DRM_FORMAT_MOD_LINEAR && attrs.planes.size() == 1) {
+        DmaBufAttributes implicit_mod = attrs.dup();
+        implicit_mod.modifier = DRM_FORMAT_MOD_INVALID;
+        auto imp_res = dev.import_buffer(implicit_mod);
+        CHECK_OK(imp_res);
+    }
 }
 
 void test_pixels_through_dmabuf(GbmDevice& dev) {

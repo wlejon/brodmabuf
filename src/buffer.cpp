@@ -32,15 +32,30 @@ bool DmaBufAttributes::is_valid() const noexcept {
     if (min_planes != 0 && planes.size() < min_planes) {
         return false;
     }
-    if ((modifier == DRM_FORMAT_MOD_LINEAR || modifier == DRM_FORMAT_MOD_INVALID) && min_planes != 0) {
+    const bool is_linear_or_implicit =
+        (modifier == DRM_FORMAT_MOD_LINEAR || modifier == DRM_FORMAT_MOD_INVALID);
+    if (is_linear_or_implicit && min_planes != 0) {
         if (planes.size() != min_planes) {
             return false;
         }
     }
 
-    for (const auto& plane : planes) {
+    for (size_t i = 0; i < planes.size(); ++i) {
+        const auto& plane = planes[i];
         if (!plane.fd.valid()) return false;
         if (plane.stride == 0) return false;
+        if (is_linear_or_implicit) {
+            uint32_t min_stride = calculate_min_stride(drm_format, width, i);
+            if (min_stride != 0 && plane.stride < min_stride) return false;
+        }
+        if (plane.size > 0) {
+            if (plane.offset >= plane.size) return false;
+            if (is_linear_or_implicit) {
+                uint64_t min_plane_sz =
+                    calculate_min_plane_size(drm_format, width, height, i, plane.stride);
+                if (min_plane_sz > plane.size - plane.offset) return false;
+            }
+        }
     }
 
     return true;
@@ -62,7 +77,7 @@ bool DmaBufAttributes::is_disjoint() const noexcept {
     for (size_t i = 1; i < planes.size(); ++i) {
         struct stat st{};
         if (fstat(planes[i].fd.get(), &st) != 0) {
-            return true;
+            return false;
         }
         if (st.st_ino != first_stat.st_ino || st.st_dev != first_stat.st_dev) {
             return true;

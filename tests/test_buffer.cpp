@@ -120,6 +120,31 @@ void test_validity() {
     // size is the span to the end of the chroma plane.
     CHECK(!nv.is_disjoint());
     CHECK_EQ(nv.total_size(), uint64_t(64 * 32 + 64 * 16));
+
+    // Linear stride smaller than calculate_min_stride is invalid.
+    DmaBufAttributes small_stride = a.dup();
+    small_stride.planes[0].stride = 64 * 4 - 4;
+    CHECK(!small_stride.is_valid());
+
+    // Offset >= plane.size or plane.size - plane.offset < min_plane_size is invalid.
+    DmaBufAttributes bad_off = a.dup();
+    bad_off.planes[0].offset = 64 * 32 * 4;
+    CHECK(!bad_off.is_valid());
+
+    DmaBufAttributes small_sz = a.dup();
+    small_sz.planes[0].offset = 16;
+    CHECK(!small_sz.is_valid());
+
+    // >4 planes with a tiled modifier is invalid.
+    DmaBufAttributes five;
+    five.width = 64;
+    five.height = 32;
+    five.drm_format = DRM_FORMAT_XRGB8888;
+    five.modifier = 1;  // non-linear modifier
+    for (int i = 0; i < 5; ++i) {
+        five.planes.emplace_back(make_fd(4096), 256, 0, 4096);
+    }
+    CHECK(!five.is_valid());
 }
 
 void test_disjoint() {
@@ -137,6 +162,20 @@ void test_disjoint() {
     CHECK(nv.is_valid());
     CHECK(nv.is_disjoint());
     CHECK_EQ(nv.total_size(), uint64_t(64 * 32 + 64 * 16));
+
+    // If fstat fails on plane > 0 (e.g. closed fd), is_disjoint() returns false.
+    DmaBufAttributes closed_plane;
+    closed_plane.width = 64;
+    closed_plane.height = 32;
+    closed_plane.drm_format = DRM_FORMAT_NV12;
+    closed_plane.modifier = DRM_FORMAT_MOD_LINEAR;
+    closed_plane.planes.emplace_back(make_fd(64 * 32), 64, 0, 64 * 32);
+    UniqueFd bad_fd = make_fd(64 * 16);
+    int raw_bad = bad_fd.release();
+    ::close(raw_bad);
+    closed_plane.planes.emplace_back(UniqueFd(raw_bad), 64, 0, 64 * 16);
+    CHECK(!closed_plane.is_disjoint());
+    closed_plane.planes[1].fd.release();
 #endif
 }
 

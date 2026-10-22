@@ -191,6 +191,15 @@ void test_import(VulkanContext& vk, GbmDevice& gbm, Gpu& gpu) {
     CHECK_EQ(layouts[0].rowPitch, VkDeviceSize(attrs.value().planes[0].stride));
     CHECK_EQ(layouts[0].offset, VkDeviceSize(attrs.value().planes[0].offset));
 
+    // query_image_subresource_layouts bounds plane_count to kMaxPlanes and rejects 0 / null handles.
+    CHECK(query_image_subresource_layouts(VK_NULL_HANDLE, img.value()->handle(), 1).empty());
+    CHECK(query_image_subresource_layouts(vk.device(), VK_NULL_HANDLE, 1).empty());
+    CHECK(query_image_subresource_layouts(vk.device(), img.value()->handle(), 0).empty());
+
+    // export_dmabuf rejects a VulkanImage with an unmappable VkFormat.
+    VulkanImage unmapped(VK_NULL_HANDLE, VK_NULL_HANDLE, {}, VK_FORMAT_R32G32B32_SFLOAT, {kW, kH}, DRM_FORMAT_MOD_LINEAR);
+    CHECK(!vk.export_dmabuf(unmapped).ok());
+
     // ARGB8888 and B8G8R8A8_UNORM are the same bytes, so the GPU's copy must
     // reproduce the CPU's words exactly.
     auto pixels = gpu.read_image(img.value()->handle());

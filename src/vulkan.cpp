@@ -681,8 +681,27 @@ Result<DmaBufAttributes> VulkanContext::export_dmabuf(const VulkanImage& image) 
     }
 
     uint32_t drm_format = vk_format_to_drm_format(image.format());
-    uint32_t plane_count = drm_format_plane_count(drm_format);
+    if (drm_format == DRM_FORMAT_INVALID) {
+        return Status::unsupported("No matching DRM format for VkFormat " +
+                                   std::to_string(static_cast<int>(image.format())));
+    }
+
+    uint32_t plane_count = 0;
+    if (modifier != DRM_FORMAT_MOD_INVALID && physical_device_ != VK_NULL_HANDLE) {
+        for (const auto& m : query_format_modifiers(image.format())) {
+            if (m.modifier == modifier && m.plane_count > 0) {
+                plane_count = m.plane_count;
+                break;
+            }
+        }
+    }
+    if (plane_count == 0) {
+        plane_count = drm_format_plane_count(drm_format);
+    }
     if (plane_count == 0) plane_count = 1;
+    if (plane_count > kMaxPlanes) {
+        return Status::invalid_argument("Unsupported plane count in Vulkan export");
+    }
 
     std::vector<VkSubresourceLayout> layouts = query_subresource_layouts(image.handle(), plane_count);
 
@@ -763,13 +782,23 @@ std::vector<DrmModifierInfo> query_drm_format_modifiers(
 
 std::vector<VkSubresourceLayout> query_image_subresource_layouts(
     VkDevice device, VkImage image, uint32_t plane_count) {
+    if (device == VK_NULL_HANDLE || image == VK_NULL_HANDLE || plane_count == 0) {
+        return {};
+    }
+    if (plane_count > kMaxPlanes) {
+        plane_count = static_cast<uint32_t>(kMaxPlanes);
+    }
     std::vector<VkSubresourceLayout> layouts(plane_count);
     for (uint32_t i = 0; i < plane_count; ++i) {
         VkImageSubresource subresource{};
-        subresource.aspectMask = (plane_count > 1) ? kPlaneAspects[i] : VK_IMAGE_ASPECT_COLOR_BIT;
+        subresource.aspectMask = kPlaneAspects[i];
         subresource.mipLevel = 0;
         subresource.arrayLayer = 0;
         vkGetImageSubresourceLayout(device, image, &subresource, &layouts[i]);
+        if (plane_count == 1 && layouts[0].rowPitch == 0) {
+            subresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+            vkGetImageSubresourceLayout(device, image, &subresource, &layouts[0]);
+        }
     }
     return layouts;
 }

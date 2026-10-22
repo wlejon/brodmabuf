@@ -328,13 +328,13 @@ Result<std::unique_ptr<GbmBuffer>> GbmDevice::import_buffer(
 
     struct gbm_bo* bo = nullptr;
 
-    if (attrs.modifier != DRM_FORMAT_MOD_INVALID) {
+    auto try_import_modifier = [&](uint64_t mod) -> struct gbm_bo* {
         struct gbm_import_fd_modifier_data mod_data{};
         mod_data.width = attrs.width;
         mod_data.height = attrs.height;
         mod_data.format = attrs.drm_format;
         mod_data.num_fds = static_cast<uint32_t>(attrs.planes.size());
-        mod_data.modifier = attrs.modifier;
+        mod_data.modifier = mod;
 
         for (size_t i = 0; i < attrs.planes.size() && i < GBM_MAX_PLANES; ++i) {
             mod_data.fds[i] = attrs.planes[i].fd.get();
@@ -342,8 +342,12 @@ Result<std::unique_ptr<GbmBuffer>> GbmDevice::import_buffer(
             mod_data.offsets[i] = static_cast<int>(attrs.planes[i].offset);
         }
 
-        bo = gbm_bo_import(device_, GBM_BO_IMPORT_FD_MODIFIER, &mod_data, flags);
-    } else if (attrs.planes.size() == 1) {
+        return gbm_bo_import(device_, GBM_BO_IMPORT_FD_MODIFIER, &mod_data, flags);
+    };
+
+    if (attrs.modifier != DRM_FORMAT_MOD_INVALID) {
+        bo = try_import_modifier(attrs.modifier);
+    } else if (attrs.planes.size() == 1 && attrs.planes[0].offset == 0) {
         struct gbm_import_fd_data fd_data{};
         fd_data.fd = attrs.planes[0].fd.get();
         fd_data.width = attrs.width;
@@ -352,6 +356,14 @@ Result<std::unique_ptr<GbmBuffer>> GbmDevice::import_buffer(
         fd_data.format = attrs.drm_format;
 
         bo = gbm_bo_import(device_, GBM_BO_IMPORT_FD, &fd_data, flags);
+        if (!bo) {
+            bo = try_import_modifier(DRM_FORMAT_MOD_LINEAR);
+        }
+    } else {
+        bo = try_import_modifier(DRM_FORMAT_MOD_INVALID);
+        if (!bo) {
+            bo = try_import_modifier(DRM_FORMAT_MOD_LINEAR);
+        }
     }
 
     if (!bo) {
