@@ -70,7 +70,8 @@ ctest --test-dir build-release --output-on-failure
 ### Consuming in CMake
 
 ```cmake
-add_subdirectory(path/to/brodmabuf)   # or sibling ../brodmabuf via BRODMABUF_DIR
+include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/bro_deps.cmake)
+bro_dependency(brodmabuf GITHUB wlejon/brodmabuf)
 target_link_libraries(my_app PRIVATE brodmabuf::brodmabuf)
 ```
 

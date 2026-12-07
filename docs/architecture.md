@@ -32,9 +32,10 @@ operations honestly:
 
 ```
 include/brodmabuf/
-  types.h       UniqueFd, Status, Result<T>, kMaxPlanes
-  formats.h     FourCC <-> string, modifier vendor/description, format properties,
-                DRM <-> VkFormat mappings (Linux)
+  types.h             UniqueFd, Status, Result<T>, kMaxPlanes
+  drm_fourcc_compat.h Portable DRM FourCC / modifier definitions for non-Linux hosts
+  formats.h           FourCC <-> string, modifier vendor/description, format properties,
+                      DRM <-> VkFormat mappings (Linux)
   buffer.h      DmaBufPlane, DmaBufAttributes (validation, dup, total size),
                 plane layout calculations (subsampling, minimum strides)
   allocator.h   DmaBufAllocator: allocate a DMA-BUF with GBM; platform_status()
@@ -105,22 +106,17 @@ presenter.value()->handle_event(16); // page-flip event
 
 ## CMake Integration & Build Options
 
-Downstream consumers locate `brodmabuf` in this order:
-1. An existing `brodmabuf::brodmabuf` target in CMake;
-2. A sibling checkout beside the consumer (`../brodmabuf`, overridable via
-   `-DBRODMABUF_DIR=<path>`);
-3. A submodule fallback under `third_party/brodmabuf`.
+There are no git submodules. Downstream Bro consumers resolve `brodmabuf` via
+`cmake/bro_deps.cmake` in this order:
+1. An existing `brodmabuf` / `brodmabuf::brodmabuf` target in CMake;
+2. A sibling checkout beside the top-level project (`../brodmabuf`, overridable
+   via `-DFETCHCONTENT_SOURCE_DIR_BRODMABUF=<path>`);
+3. The head of `brodmabuf`'s `main` branch, fetched from GitHub at configure
+   time.
 
 ```cmake
-if(NOT TARGET brodmabuf::brodmabuf)
-    set(BRODMABUF_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../brodmabuf" CACHE PATH "Path to brodmabuf")
-    if(EXISTS "${BRODMABUF_DIR}/CMakeLists.txt")
-        add_subdirectory("${BRODMABUF_DIR}" "${CMAKE_BINARY_DIR}/brodmabuf" EXCLUDE_FROM_ALL)
-    elseif(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/third_party/brodmabuf/CMakeLists.txt")
-        add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/third_party/brodmabuf" "${CMAKE_BINARY_DIR}/brodmabuf" EXCLUDE_FROM_ALL)
-    endif()
-endif()
-
+include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/bro_deps.cmake)
+bro_dependency(brodmabuf GITHUB wlejon/brodmabuf)
 target_link_libraries(my_app PRIVATE brodmabuf::brodmabuf)
 ```
 
