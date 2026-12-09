@@ -18,7 +18,7 @@ alongside [brodisplays](https://github.com/wlejon/brodisplays) and
 | Module | Linux | Windows & macOS |
 | :--- | :--- | :--- |
 | **Portable core (`types.h`, `formats.h`, `buffer.h`)** | Full support (`<drm_fourcc.h>`) | Full support (`drm_fourcc_compat.h`) |
-| **Allocator (`allocator.h`)** | GBM-backed DMA-BUF allocation | Reports `Status::Unsupported` honestly |
+| **Allocator (`allocator.h`)** | GBM-backed DMA-BUF allocation | Reports `StatusCode::Unsupported` honestly |
 | **GPU & Kernel (`gbm.h`, `vulkan.h`, `sync.h`, `kms.h`)** | GBM, Vulkan `VkImage`, `drm_syncobj`/`sync_file`, KMS atomic scanout | Linux-only headers (`#error`) |
 
 ## Quick Start
@@ -78,8 +78,7 @@ target_link_libraries(my_app PRIVATE brodmabuf::brodmabuf)
 Options: `BRODMABUF_BUILD_TESTS` (default `ON` when top-level),
 `BRODMABUF_COVERAGE` (default `OFF`).
 
-Test device overrides: `BRODMABUF_DRM_DEVICE` (default `/dev/dri/renderD128`)
-and `BRODMABUF_KMS_DEVICE` (default `/dev/dri/card0`).
+Test device overrides: `BRODMABUF_DRM_DEVICE` (defaults to first accessible `/dev/dri/renderD*`, else `/dev/dri/card*`) and `BRODMABUF_KMS_DEVICE` (falls back to `BRODMABUF_DRM_DEVICE`, else first accessible `/dev/dri/card*`).
 
 ## Documentation
 
