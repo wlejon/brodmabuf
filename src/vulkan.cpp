@@ -332,13 +332,13 @@ Result<std::unique_ptr<VulkanContext>> VulkanContext::create_headless() {
 uint32_t VulkanContext::find_memory_type(uint32_t type_filter, VkMemoryPropertyFlags properties) const {
     VkPhysicalDeviceMemoryProperties mem_props;
     vkGetPhysicalDeviceMemoryProperties(physical_device_, &mem_props);
-    for (uint32_t i = 0; i < mem_props.memoryTypeCount; ++i) {
-        if ((type_filter & (1 << i)) && (mem_props.memoryTypes[i].propertyFlags & properties) == properties) {
+    for (uint32_t i = 0; i < mem_props.memoryTypeCount && i < 32; ++i) {
+        if ((type_filter & (1u << i)) && (mem_props.memoryTypes[i].propertyFlags & properties) == properties) {
             return i;
         }
     }
-    for (uint32_t i = 0; i < mem_props.memoryTypeCount; ++i) {
-        if (type_filter & (1 << i)) {
+    for (uint32_t i = 0; i < mem_props.memoryTypeCount && i < 32; ++i) {
+        if (type_filter & (1u << i)) {
             return i;
         }
     }
@@ -532,6 +532,11 @@ Result<std::unique_ptr<VulkanImage>> VulkanContext::import_dmabuf(
         import_info.handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT;
         import_info.fd = dup_fd;
 
+        if (attrs.planes[i].size > 0 && attrs.planes[i].size < req.memoryRequirements.size) {
+            ::close(dup_fd);
+            cleanup();
+            return Status::invalid_argument("DMA-BUF plane size is smaller than Vulkan image memory requirements");
+        }
         VkMemoryAllocateInfo mai{};
         mai.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
         mai.pNext = &import_info;

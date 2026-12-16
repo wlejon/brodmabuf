@@ -46,14 +46,14 @@ bool DmaBufAttributes::is_valid() const noexcept {
         if (plane.stride == 0) return false;
         if (is_linear_or_implicit) {
             uint32_t min_stride = calculate_min_stride(drm_format, width, i);
-            if (min_stride != 0 && plane.stride < min_stride) return false;
+            if (min_stride == UINT32_MAX || (min_stride != 0 && plane.stride < min_stride)) return false;
         }
         if (plane.size > 0) {
             if (plane.offset >= plane.size) return false;
             if (is_linear_or_implicit) {
                 uint64_t min_plane_sz =
                     calculate_min_plane_size(drm_format, width, height, i, plane.stride);
-                if (min_plane_sz > plane.size - plane.offset) return false;
+                if (min_plane_sz == UINT64_MAX || min_plane_sz > plane.size - plane.offset) return false;
             }
         }
     }
@@ -124,10 +124,13 @@ uint32_t calculate_min_stride(uint32_t drm_format, uint32_t width, size_t plane)
         return 0;
     }
 
-    uint32_t plane_width = (width + h_sub - 1) / h_sub;
+    uint64_t plane_width = (static_cast<uint64_t>(width) + h_sub - 1) / h_sub;
+    auto clamp_u32 = [](uint64_t v) -> uint32_t {
+        return v > UINT32_MAX ? UINT32_MAX : static_cast<uint32_t>(v);
+    };
     uint32_t bpp = drm_format_bytes_per_pixel(drm_format);
     if (bpp > 0) {
-        return plane_width * bpp;
+        return clamp_u32(plane_width * bpp);
     }
 
     switch (drm_format) {
@@ -137,9 +140,7 @@ uint32_t calculate_min_stride(uint32_t drm_format, uint32_t width, size_t plane)
         case DRM_FORMAT_NV61:
         case DRM_FORMAT_NV24:
         case DRM_FORMAT_NV42:
-            // Plane 0: Y, 1 byte per pixel. Plane 1: interleaved UV/VU, 2 bytes
-            // per subsampled pixel.
-            return (plane == 0) ? width : plane_width * 2;
+            return (plane == 0) ? width : clamp_u32(plane_width * 2);
 
         case DRM_FORMAT_YUV410:
         case DRM_FORMAT_YVU410:
@@ -151,18 +152,14 @@ uint32_t calculate_min_stride(uint32_t drm_format, uint32_t width, size_t plane)
         case DRM_FORMAT_YVU422:
         case DRM_FORMAT_YUV444:
         case DRM_FORMAT_YVU444:
-            // One byte per sample in each plane.
-            return (plane == 0) ? width : plane_width;
+            return (plane == 0) ? width : clamp_u32(plane_width);
 
         case DRM_FORMAT_P010:
         case DRM_FORMAT_P012:
         case DRM_FORMAT_P016:
-            // 16-bit samples. Plane 0: Y, 2 bytes. Plane 1: UV, 4 bytes per
-            // subsampled pixel.
-            return (plane == 0) ? width * 2 : plane_width * 4;
+            return (plane == 0) ? clamp_u32(static_cast<uint64_t>(width) * 2) : clamp_u32(plane_width * 4);
 
         default:
-            // A planar format this table does not know: no honest minimum.
             return 0;
     }
 }
@@ -175,7 +172,10 @@ uint64_t calculate_min_plane_size(uint32_t drm_format, [[maybe_unused]] uint32_t
         return 0;
     }
 
-    uint32_t plane_height = (height + v_sub - 1) / v_sub;
+    uint64_t plane_height = (static_cast<uint64_t>(height) + v_sub - 1) / v_sub;
+    if (stride > 0 && plane_height > UINT64_MAX / stride) {
+        return UINT64_MAX;
+    }
     return static_cast<uint64_t>(stride) * plane_height;
 }
 
