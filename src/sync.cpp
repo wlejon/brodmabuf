@@ -214,7 +214,7 @@ Result<std::unique_ptr<SyncFile>> SyncFile::merge(const char* name, int fence1, 
     if (name) {
         std::strncpy(data.name, name, sizeof(data.name) - 1);
     }
-    data.fence = fence1;
+    data.fence = -1;
     data.fd2 = fence2;
 
     int ret = ::ioctl(fence1, SYNC_IOC_MERGE, &data);
@@ -231,7 +231,10 @@ bool SyncFile::wait(int timeout_ms) const {
     pfd.fd = fd_.get();
     pfd.events = POLLIN;
 
-    int ret = ::poll(&pfd, 1, timeout_ms);
+    int ret = 0;
+    do {
+        ret = ::poll(&pfd, 1, timeout_ms);
+    } while (ret < 0 && errno == EINTR);
     return (ret > 0 && (pfd.revents & POLLIN) != 0);
 }
 

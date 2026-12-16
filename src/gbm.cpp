@@ -6,6 +6,7 @@
 #include <xf86drm.h>
 
 #include <algorithm>
+#include <climits>
 #include <cstdio>
 #include <cstring>
 
@@ -114,13 +115,14 @@ uint32_t GbmBuffer::stride() const noexcept {
 }
 
 uint32_t GbmBuffer::stride(int plane) const noexcept {
-    if (!bo_) return 0;
+    if (!bo_ || plane < 0 || plane >= plane_count()) return 0;
     uint32_t s = gbm_bo_get_stride_for_plane(bo_, plane);
     return (s > 0) ? s : gbm_bo_get_stride(bo_);
 }
 
 uint32_t GbmBuffer::offset(int plane) const noexcept {
-    return bo_ ? gbm_bo_get_offset(bo_, plane) : 0;
+    if (!bo_ || plane < 0 || plane >= plane_count()) return 0;
+    return gbm_bo_get_offset(bo_, plane);
 }
 
 uint64_t GbmBuffer::modifier() const noexcept {
@@ -153,7 +155,7 @@ UniqueFd GbmBuffer::export_fd() const noexcept {
 }
 
 UniqueFd GbmBuffer::export_fd(int plane) const noexcept {
-    if (!bo_) return UniqueFd();
+    if (!bo_ || plane < 0 || plane >= plane_count()) return UniqueFd();
     int fd = export_rdwr(bo_, plane);
     if (fd >= 0) return UniqueFd(fd);
     fd = gbm_bo_get_fd_for_plane(bo_, plane);
@@ -183,7 +185,8 @@ Result<DmaBufAttributes> GbmBuffer::export_dmabuf() const {
             if (i > 0 && !attrs.planes.empty() && attrs.planes[0].fd.valid()) {
                 // Shared single-buffer multi-plane fallback: dup plane 0's fd
                 fd = attrs.planes[0].fd.dup();
-            } else {
+            }
+            if (!fd.valid()) {
                 return Status::device_error("Failed to export fd for plane " + std::to_string(i));
             }
         }
@@ -205,7 +208,10 @@ Result<DmaBufAttributes> GbmBuffer::export_dmabuf() const {
 
 std::unique_ptr<GbmBuffer::Mapping> GbmBuffer::map(uint32_t x, uint32_t y, uint32_t w, uint32_t h,
                                                   uint32_t transfer_flags) {
-    if (!bo_) return nullptr;
+    if (!bo_ || w == 0 || h == 0) return nullptr;
+    const uint32_t bw = width();
+    const uint32_t bh = height();
+    if (x > bw || w > bw - x || y > bh || h > bh - y) return nullptr;
     uint32_t map_stride = 0;
     void* map_data = nullptr;
     void* ptr = gbm_bo_map(bo_, x, y, w, h, transfer_flags, &map_stride, &map_data);
@@ -324,6 +330,14 @@ Result<std::unique_ptr<GbmBuffer>> GbmDevice::import_buffer(
     if (!device_) return Status::device_error("GBM device is null");
     if (!attrs.is_valid()) {
         return Status::invalid_argument("Invalid DmaBufAttributes provided for GBM import");
+    }
+    if (attrs.planes.size() > GBM_MAX_PLANES) {
+        return Status::invalid_argument("Too many planes for GBM import");
+    }
+    for (const auto& p : attrs.planes) {
+        if (p.stride > static_cast<uint32_t>(INT_MAX) || p.offset > static_cast<uint32_t>(INT_MAX)) {
+            return Status::invalid_argument("DMA-BUF plane stride or offset exceeds INT_MAX");
+        }
     }
 
     struct gbm_bo* bo = nullptr;

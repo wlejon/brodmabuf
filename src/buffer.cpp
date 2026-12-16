@@ -47,14 +47,16 @@ bool DmaBufAttributes::is_valid() const noexcept {
         if (is_linear_or_implicit) {
             uint32_t min_stride = calculate_min_stride(drm_format, width, i);
             if (min_stride == UINT32_MAX || (min_stride != 0 && plane.stride < min_stride)) return false;
-        }
-        if (plane.size > 0) {
-            if (plane.offset >= plane.size) return false;
-            if (is_linear_or_implicit) {
-                uint64_t min_plane_sz =
-                    calculate_min_plane_size(drm_format, width, height, i, plane.stride);
-                if (min_plane_sz == UINT64_MAX || min_plane_sz > plane.size - plane.offset) return false;
+            uint64_t min_plane_sz =
+                calculate_min_plane_size(drm_format, width, height, i, plane.stride);
+            if (min_plane_sz == UINT64_MAX) return false;
+            if (static_cast<uint64_t>(plane.offset) > UINT64_MAX - min_plane_sz) return false;
+            if (plane.size > 0) {
+                if (plane.offset >= plane.size) return false;
+                if (min_plane_sz > plane.size - plane.offset) return false;
             }
+        } else if (plane.size > 0) {
+            if (plane.offset >= plane.size) return false;
         }
     }
 
@@ -91,15 +93,18 @@ bool DmaBufAttributes::is_disjoint() const noexcept {
 uint64_t DmaBufAttributes::total_size() const noexcept {
     if (planes.empty()) return 0;
 
+    auto sat_add = [](uint64_t a, uint64_t b) noexcept -> uint64_t {
+        return (a > UINT64_MAX - b) ? UINT64_MAX : (a + b);
+    };
+
     bool disjoint = is_disjoint();
     if (disjoint) {
         uint64_t sum = 0;
         for (size_t i = 0; i < planes.size(); ++i) {
-            if (planes[i].size > 0) {
-                sum += planes[i].size;
-            } else {
-                sum += calculate_min_plane_size(drm_format, width, height, i, planes[i].stride);
-            }
+            uint64_t plane_sz = planes[i].size > 0
+                ? planes[i].size
+                : calculate_min_plane_size(drm_format, width, height, i, planes[i].stride);
+            sum = sat_add(sum, plane_sz);
         }
         return sum;
     }
@@ -108,7 +113,7 @@ uint64_t DmaBufAttributes::total_size() const noexcept {
     uint64_t max_span = 0;
     for (size_t i = 0; i < planes.size(); ++i) {
         uint64_t min_p_size = calculate_min_plane_size(drm_format, width, height, i, planes[i].stride);
-        uint64_t plane_end = static_cast<uint64_t>(planes[i].offset) + min_p_size;
+        uint64_t plane_end = sat_add(static_cast<uint64_t>(planes[i].offset), min_p_size);
         if (planes[i].size > 0 && planes[i].size > plane_end) {
             plane_end = planes[i].size;
         }

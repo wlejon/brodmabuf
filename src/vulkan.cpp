@@ -269,6 +269,10 @@ Result<std::unique_ptr<VulkanContext>> VulkanContext::create_headless() {
 
     uint32_t qf_count = 0;
     vkGetPhysicalDeviceQueueFamilyProperties(selected_pd, &qf_count, nullptr);
+    if (qf_count == 0) {
+        vkDestroyInstance(instance, nullptr);
+        return Status::device_error("Selected Vulkan physical device has no queue families");
+    }
     std::vector<VkQueueFamilyProperties> qf_props(qf_count);
     vkGetPhysicalDeviceQueueFamilyProperties(selected_pd, &qf_count, qf_props.data());
 
@@ -330,6 +334,7 @@ Result<std::unique_ptr<VulkanContext>> VulkanContext::create_headless() {
 }
 
 uint32_t VulkanContext::find_memory_type(uint32_t type_filter, VkMemoryPropertyFlags properties) const {
+    if (physical_device_ == VK_NULL_HANDLE) return UINT32_MAX;
     VkPhysicalDeviceMemoryProperties mem_props;
     vkGetPhysicalDeviceMemoryProperties(physical_device_, &mem_props);
     for (uint32_t i = 0; i < mem_props.memoryTypeCount && i < 32; ++i) {
@@ -413,6 +418,9 @@ bool VulkanContext::is_import_supported(
 
 Result<std::unique_ptr<VulkanImage>> VulkanContext::import_dmabuf(
     const DmaBufAttributes& attrs, VkImageUsageFlags usage) const {
+    if (device_ == VK_NULL_HANDLE) {
+        return Status::device_error("VulkanContext device is null");
+    }
     if (!attrs.is_valid()) {
         return Status::invalid_argument("Invalid DmaBufAttributes for Vulkan import");
     }
@@ -584,6 +592,9 @@ Result<std::unique_ptr<VulkanImage>> VulkanContext::import_dmabuf(
 Result<std::unique_ptr<VulkanImage>> VulkanContext::create_exportable_image(
     uint32_t width, uint32_t height, VkFormat format,
     const std::vector<uint64_t>& modifiers, VkImageUsageFlags usage) const {
+    if (device_ == VK_NULL_HANDLE) {
+        return Status::device_error("VulkanContext device is null");
+    }
     if (width == 0 || height == 0 || format == VK_FORMAT_UNDEFINED) {
         return Status::invalid_argument("Invalid image dimensions or format");
     }
@@ -672,6 +683,12 @@ Result<std::unique_ptr<VulkanImage>> VulkanContext::create_exportable_image(
 }
 
 Result<DmaBufAttributes> VulkanContext::export_dmabuf(const VulkanImage& image) const {
+    if (device_ == VK_NULL_HANDLE) {
+        return Status::device_error("VulkanContext device is null");
+    }
+    if (image.handle() == VK_NULL_HANDLE || image.memory_count() == 0) {
+        return Status::invalid_argument("VulkanImage is null or has no backing memory");
+    }
     if (!pfn_get_memory_fd_) {
         return Status::unsupported("vkGetMemoryFdKHR unavailable");
     }
@@ -736,6 +753,10 @@ Result<DmaBufAttributes> VulkanContext::export_dmabuf(const VulkanImage& image) 
             ::lseek(fd, 0, SEEK_SET);
         }
 
+        if (i < layouts.size() &&
+            (layouts[i].rowPitch > UINT32_MAX || layouts[i].offset > UINT32_MAX)) {
+            return Status::invalid_argument("Vulkan subresource layout pitch/offset exceeds 32-bit DMA-BUF limit");
+        }
         uint32_t stride = (i < layouts.size()) ? static_cast<uint32_t>(layouts[i].rowPitch) : 0;
         uint32_t offset = (i < layouts.size()) ? static_cast<uint32_t>(layouts[i].offset) : 0;
         attrs.planes.emplace_back(UniqueFd(fd), stride, offset, sz);

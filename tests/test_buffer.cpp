@@ -206,6 +206,63 @@ void test_layout_math() {
     CHECK_EQ(calculate_min_plane_size(DRM_FORMAT_NV12, 1920, 1080, 2, 1920), uint64_t(0));
 }
 
+void test_overflow_and_bounds() {
+    // Disjoint planes with huge sizes must saturate total_size() instead of wrapping.
+#if !defined(_WIN32)
+    {
+        DmaBufAttributes huge;
+        huge.width = 64;
+        huge.height = 32;
+        huge.drm_format = DRM_FORMAT_NV12;
+        huge.modifier = DRM_FORMAT_MOD_LINEAR;
+        huge.planes.emplace_back(make_fd(4096), 64, 0, UINT64_MAX - 16);
+        huge.planes.emplace_back(make_fd(4096), 64, 0, UINT64_MAX - 16);
+        REQUIRE(huge.planes[0].fd.valid() && huge.planes[1].fd.valid());
+        CHECK(huge.is_disjoint());
+        CHECK_EQ(huge.total_size(), UINT64_MAX);
+    }
+#endif
+
+    // Shared plane where offset + min_plane_size would overflow uint64_t or min_stride overflows uint32_t.
+    {
+        DmaBufAttributes wide;
+        wide.width = UINT32_MAX;
+        wide.height = 4;
+        wide.drm_format = DRM_FORMAT_XRGB8888;
+        wide.modifier = DRM_FORMAT_MOD_LINEAR;
+        wide.planes.emplace_back(make_fd(4096), UINT32_MAX, 0, 0);
+        // min_stride for XRGB8888 at UINT32_MAX overflows uint32_t -> UINT32_MAX -> invalid.
+        CHECK_EQ(calculate_min_stride(DRM_FORMAT_XRGB8888, UINT32_MAX, 0), UINT32_MAX);
+        CHECK(!wide.is_valid());
+    }
+
+    // Offset + min_plane_size overflow with huge size=0 on linear format.
+    {
+        DmaBufAttributes tall;
+        tall.width = 4;
+        tall.height = UINT32_MAX;
+        tall.drm_format = DRM_FORMAT_R8;
+        tall.modifier = DRM_FORMAT_MOD_LINEAR;
+        tall.planes.emplace_back(make_fd(4096), UINT32_MAX, UINT32_MAX, 0);
+        // min_plane_size = UINT32_MAX * UINT32_MAX; adding UINT32_MAX does not wrap uint64_t,
+        // and total_size() must stay monotonic and non-wrapping.
+        const uint64_t expected_min = uint64_t(UINT32_MAX) * uint64_t(UINT32_MAX);
+        CHECK_EQ(calculate_min_plane_size(DRM_FORMAT_R8, 4, UINT32_MAX, 0, UINT32_MAX), expected_min);
+        CHECK(tall.total_size() >= expected_min);
+    }
+
+    // Tiled modifier with offset >= size is still invalid.
+    {
+        DmaBufAttributes tiled;
+        tiled.width = 64;
+        tiled.height = 32;
+        tiled.drm_format = DRM_FORMAT_XRGB8888;
+        tiled.modifier = 1;
+        tiled.planes.emplace_back(make_fd(4096), 256, 4096, 4096);
+        CHECK(!tiled.is_valid());
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -213,5 +270,6 @@ int main() {
     test_validity();
     test_disjoint();
     test_layout_math();
+    test_overflow_and_bounds();
     return bstest::finish("test_buffer");
 }

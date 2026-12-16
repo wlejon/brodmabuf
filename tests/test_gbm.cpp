@@ -209,6 +209,44 @@ void test_allocator(const std::string& node) {
     CHECK_OK(dflt);
 }
 
+void test_bounds_and_error_paths(GbmDevice& dev) {
+    auto bo_res = dev.create_buffer(kW, kH, DRM_FORMAT_XRGB8888, GBM_BO_USE_LINEAR | GBM_BO_USE_RENDERING);
+    if (!bo_res.ok()) {
+        bo_res = dev.create_buffer(kW, kH, DRM_FORMAT_XRGB8888, GBM_BO_USE_RENDERING);
+    }
+    REQUIRE_OK(bo_res);
+    auto& bo = bo_res.value();
+
+    // Out-of-range plane indices must safely return 0 / invalid fd.
+    CHECK_EQ(bo->stride(-1), 0u);
+    CHECK_EQ(bo->stride(99), 0u);
+    CHECK_EQ(bo->offset(-1), 0u);
+    CHECK_EQ(bo->offset(99), 0u);
+    CHECK(!bo->export_fd(-1).valid());
+    CHECK(!bo->export_fd(99).valid());
+
+    // Out-of-bounds or zero-sized map requests must fail cleanly without calling into libgbm.
+    CHECK(!bo->map(0, 0, 0, kH, GBM_BO_TRANSFER_READ));
+    CHECK(!bo->map(0, 0, kW, 0, GBM_BO_TRANSFER_READ));
+    CHECK(!bo->map(kW + 1, 0, 1, 1, GBM_BO_TRANSFER_READ));
+    CHECK(!bo->map(0, kH + 1, 1, 1, GBM_BO_TRANSFER_READ));
+    CHECK(!bo->map(UINT32_MAX, 0, 1, 1, GBM_BO_TRANSFER_READ));
+    CHECK(!bo->map(1, 0, kW, 1, GBM_BO_TRANSFER_READ));
+
+    // Importing stride/offset > INT_MAX must be rejected before signed-int truncation.
+    auto attrs_res = bo->export_dmabuf();
+    REQUIRE_OK(attrs_res);
+    DmaBufAttributes bad_stride = attrs_res.value().dup();
+    bad_stride.planes[0].stride = 0x80000000u;
+    bad_stride.planes[0].size = 0;
+    CHECK(!dev.import_buffer(bad_stride).ok());
+
+    DmaBufAttributes bad_offset = attrs_res.value().dup();
+    bad_offset.planes[0].offset = 0x80000000u;
+    bad_offset.planes[0].size = 0;
+    CHECK(!dev.import_buffer(bad_offset).ok());
+}
+
 }  // namespace
 
 int main() {
@@ -228,5 +266,6 @@ int main() {
     test_allocate_export_import(*dev);
     test_pixels_through_dmabuf(*dev);
     test_allocator(node);
+    test_bounds_and_error_paths(*dev);
     return bstest::finish("test_gbm");
 }

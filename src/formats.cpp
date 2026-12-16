@@ -1,6 +1,7 @@
 #include "brodmabuf/formats.h"
 
 #include <cctype>
+#include <charconv>
 #include <cstdio>
 #include <iomanip>
 #include <sstream>
@@ -90,11 +91,13 @@ uint32_t drm_format_from_string(std::string_view name) {
     }
     // Hex string fallback: 0x...
     if (name.size() > 2 && name[0] == '0' && (name[1] == 'x' || name[1] == 'X')) {
-        try {
-            return static_cast<uint32_t>(std::stoul(std::string(name), nullptr, 16));
-        } catch (...) {
-            return DRM_FORMAT_INVALID;
+        std::string_view hex = name.substr(2);
+        uint32_t value = 0;
+        auto [ptr, ec] = std::from_chars(hex.data(), hex.data() + hex.size(), value, 16);
+        if (ec == std::errc{} && ptr == hex.data() + hex.size()) {
+            return value;
         }
+        return DRM_FORMAT_INVALID;
     }
     return DRM_FORMAT_INVALID;
 }
@@ -338,12 +341,14 @@ uint64_t drm_modifier_from_string(std::string_view name) {
     if (pos == std::string_view::npos) {
         pos = name.rfind("0X");
     }
-    if (pos != std::string_view::npos) {
-        try {
-            return std::stoull(std::string(name.substr(pos)), nullptr, 16);
-        } catch (...) {
-            return DRM_FORMAT_MOD_INVALID;
+    if (pos != std::string_view::npos && pos + 2 < name.size()) {
+        std::string_view hex = name.substr(pos + 2);
+        uint64_t value = 0;
+        auto [ptr, ec] = std::from_chars(hex.data(), hex.data() + hex.size(), value, 16);
+        if (ec == std::errc{} && ptr == hex.data() + hex.size()) {
+            return value;
         }
+        return DRM_FORMAT_MOD_INVALID;
     }
 
     return DRM_FORMAT_MOD_INVALID;

@@ -29,6 +29,11 @@ void test_fourcc() {
     CHECK_EQ(drm_format_from_string("0x34325258"), uint32_t(DRM_FORMAT_XRGB8888));
     CHECK_EQ(drm_format_from_string("INVALID"), uint32_t(DRM_FORMAT_INVALID));
     CHECK_EQ(drm_format_from_string("0xZZZ"), uint32_t(DRM_FORMAT_INVALID));
+    CHECK_EQ(drm_format_from_string("0x"), uint32_t(DRM_FORMAT_INVALID));
+    CHECK_EQ(drm_format_from_string("0x1234trailing"), uint32_t(DRM_FORMAT_INVALID));
+    CHECK_EQ(drm_format_from_string("0x100000000"), uint32_t(DRM_FORMAT_INVALID));
+    CHECK_EQ(drm_format_from_string("0x-123"), uint32_t(DRM_FORMAT_INVALID));
+    CHECK_EQ(drm_format_from_string("0x+123"), uint32_t(DRM_FORMAT_INVALID));
     // Any other four characters are taken as a FourCC.
     CHECK_EQ(drm_format_from_string("AB30"), uint32_t(DRM_FORMAT_ABGR2101010));
     CHECK_EQ(drm_format_from_string("nonsense"), uint32_t(DRM_FORMAT_INVALID));
@@ -103,6 +108,10 @@ void test_modifiers() {
     CHECK_EQ(drm_modifier_from_string("LINEAR"), uint64_t(DRM_FORMAT_MOD_LINEAR));
     CHECK_EQ(drm_modifier_from_string("DRM_FORMAT_MOD_INVALID"), uint64_t(DRM_FORMAT_MOD_INVALID));
     CHECK_EQ(drm_modifier_from_string("garbage"), uint64_t(DRM_FORMAT_MOD_INVALID));
+    CHECK_EQ(drm_modifier_from_string("0x"), uint64_t(DRM_FORMAT_MOD_INVALID));
+    CHECK_EQ(drm_modifier_from_string("0x1234trailing"), uint64_t(DRM_FORMAT_MOD_INVALID));
+    CHECK_EQ(drm_modifier_from_string("0x10000000000000000"), uint64_t(DRM_FORMAT_MOD_INVALID));
+    CHECK_EQ(drm_modifier_from_string("AMD:0x"), uint64_t(DRM_FORMAT_MOD_INVALID));
 
     const uint64_t intel_x = I915_FORMAT_MOD_X_TILED;
     CHECK_EQ(intel_x, 0x0100000000000001ull);

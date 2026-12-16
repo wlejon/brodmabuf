@@ -83,14 +83,28 @@ Result<std::unique_ptr<KmsFramebuffer>> KmsFramebuffer::create_from_dmabuf(
     uint32_t offsets[4]{0, 0, 0, 0};
     uint64_t modifiers[4]{0, 0, 0, 0};
 
+    auto close_unique_handles = [&](size_t count) {
+        for (size_t i = 0; i < count; ++i) {
+            if (bo_handles[i] == 0) continue;
+            bool dup = false;
+            for (size_t j = 0; j < i; ++j) {
+                if (bo_handles[j] == bo_handles[i]) {
+                    dup = true;
+                    break;
+                }
+            }
+            if (!dup) {
+                drmCloseBufferHandle(drm_fd, bo_handles[i]);
+            }
+        }
+    };
+
     const size_t n_planes = attrs.planes.size();
     for (size_t i = 0; i < n_planes; ++i) {
         uint32_t handle = 0;
         int ret = drmPrimeFDToHandle(drm_fd, attrs.planes[i].fd.get(), &handle);
         if (ret != 0 || handle == 0) {
-            for (size_t j = 0; j < i; ++j) {
-                if (bo_handles[j] != 0) drmCloseBufferHandle(drm_fd, bo_handles[j]);
-            }
+            close_unique_handles(i);
             return Status::system_error("drmPrimeFDToHandle failed: " + std::string(std::strerror(errno)));
         }
         bo_handles[i] = handle;
@@ -114,12 +128,9 @@ Result<std::unique_ptr<KmsFramebuffer>> KmsFramebuffer::create_from_dmabuf(
             bo_handles, pitches, offsets, &fb_id, 0);
     }
 
-    // Close imported buffer handles; the kernel framebuffer object retains internal references
-    for (size_t i = 0; i < n_planes; ++i) {
-        if (bo_handles[i] != 0) {
-            drmCloseBufferHandle(drm_fd, bo_handles[i]);
-        }
-    }
+    // Close imported buffer handles; the kernel framebuffer object retains internal references.
+    // Deduplicate handles so multi-plane buffers sharing one GEM handle are closed once.
+    close_unique_handles(n_planes);
 
     if (ret != 0 || fb_id == 0) {
         return Status::system_error("drmModeAddFB2WithModifiers failed: " + std::string(std::strerror(errno)));
@@ -134,8 +145,8 @@ Result<std::unique_ptr<KmsFramebuffer>> KmsFramebuffer::create_from_dmabuf(
 
 KmsDumbBuffer::~KmsDumbBuffer() noexcept {
     if (map_) munmap(map_, size_);
-    if (fb_id_ != 0) drmModeRmFB(drm_fd_, fb_id_);
-    if (handle_ != 0) {
+    if (fb_id_ != 0 && drm_fd_ >= 0) drmModeRmFB(drm_fd_, fb_id_);
+    if (handle_ != 0 && drm_fd_ >= 0) {
         drm_mode_destroy_dumb destroy{};
         destroy.handle = handle_;
         drmIoctl(drm_fd_, DRM_IOCTL_MODE_DESTROY_DUMB, &destroy);
@@ -394,7 +405,8 @@ Result<KmsPipeline> KmsDevice::find_default_pipeline() const {
             uint32_t pid = plane_res->planes[i];
             drmModePlanePtr plane = drmModeGetPlane(drm_fd_.get(), pid);
             if (!plane) continue;
-            const bool crtc_compatible = (crtc_index < 0) || (plane->possible_crtcs & (1u << crtc_index));
+            const bool crtc_compatible =
+                (crtc_index < 0) || (crtc_index < 32 && (plane->possible_crtcs & (1u << crtc_index)));
             drmModeFreePlane(plane);
             if (!crtc_compatible) continue;
 
@@ -503,6 +515,7 @@ Result<std::unique_ptr<KmsPresenter>> KmsPresenter::create(
 }
 
 Result<void> KmsPresenter::initialize_modeset(KmsFramebuffer& initial_fb) {
+    if (!dev_ || !dev_->valid()) return Status::device_error("KmsPresenter device invalid");
     KmsAtomicReq req;
     req.add_property(pipeline_.connector_id, pipeline_.connector_props.crtc_id, pipeline_.crtc_id);
     req.add_property(pipeline_.crtc_id, pipeline_.crtc_props.mode_id, mode_blob_id_);
@@ -541,6 +554,7 @@ void KmsPresenter::set_cursor(const KmsCursor& cursor) noexcept {
 }
 
 Result<void> KmsPresenter::commit_cursor() {
+    if (!dev_ || !dev_->valid()) return Status::device_error("KmsPresenter device invalid");
     if (pipeline_.cursor_plane_id == 0) return Status::not_found("The CRTC has no cursor plane");
     KmsAtomicReq req;
     add_cursor(req, !cursor_refused_);
@@ -548,6 +562,7 @@ Result<void> KmsPresenter::commit_cursor() {
 }
 
 Result<UniqueFd> KmsPresenter::present(KmsFramebuffer& fb, int in_fence_fd, bool blocking) {
+    if (!dev_ || !dev_->valid()) return Status::device_error("KmsPresenter device invalid");
     uint32_t flags = DRM_MODE_PAGE_FLIP_EVENT;
     if (!blocking) {
         flags |= DRM_MODE_ATOMIC_NONBLOCK;
@@ -608,20 +623,23 @@ bool KmsPresenter::handle_event(int timeout_ms, KmsFlipEvent* flip, bool* got_fl
         alignas(8) char buf[1024];
         const ssize_t len = ::read(dev_->fd(), buf, sizeof(buf));
         if (len <= 0) return len == 0;
-        ssize_t i = 0;
-        while (i + static_cast<ssize_t>(sizeof(drm_event)) <= len) {
-            const auto* e = reinterpret_cast<const drm_event*>(buf + i);
-            if (e->length < sizeof(drm_event) || i + static_cast<ssize_t>(e->length) > len) break;
-            if (e->type == DRM_EVENT_FLIP_COMPLETE && e->length >= sizeof(drm_event_vblank)) {
-                const auto* vb = reinterpret_cast<const drm_event_vblank*>(e);
+        size_t i = 0;
+        const size_t ulen = static_cast<size_t>(len);
+        while (ulen - i >= sizeof(drm_event)) {
+            drm_event e{};
+            std::memcpy(&e, buf + i, sizeof(e));
+            if (e.length < sizeof(drm_event) || e.length > ulen - i) break;
+            if (e.type == DRM_EVENT_FLIP_COMPLETE && e.length >= sizeof(drm_event_vblank)) {
+                drm_event_vblank vb{};
+                std::memcpy(&vb, buf + i, sizeof(vb));
                 if (flip) {
-                    flip->sequence = vb->sequence;
-                    flip->timestamp_us = static_cast<uint64_t>(vb->tv_sec) * 1000000ull + vb->tv_usec;
-                    flip->crtc_id = vb->crtc_id;
+                    flip->sequence = vb.sequence;
+                    flip->timestamp_us = static_cast<uint64_t>(vb.tv_sec) * 1000000ull + vb.tv_usec;
+                    flip->crtc_id = vb.crtc_id;
                 }
                 if (got_flip) *got_flip = true;
             }
-            i += e->length;
+            i += e.length;
         }
         return true;
     }
